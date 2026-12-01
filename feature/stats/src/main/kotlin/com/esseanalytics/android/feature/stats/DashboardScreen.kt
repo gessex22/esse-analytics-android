@@ -75,6 +75,7 @@ internal fun DashboardContent(
     val success = state as? DashboardUiState.Success
     var expanded by rememberSaveable { mutableStateOf(false) }
     var showPending by rememberSaveable { mutableStateOf(false) }
+    var showViewsCoverage by rememberSaveable { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     Box(modifier.fillMaxSize().background(colors.background)) {
         CreatorStudioBackdrop()
@@ -107,7 +108,7 @@ internal fun DashboardContent(
                                         WeekCell("Publicaciones", state.data.week.publications?.let { formatCreatorMetric(it.toLong()) } ?: "—", when (state.data.week.publications) { null -> "No disponible"; 0 -> "Sin videos"; else -> "Esta semana" }, Modifier.weight(1f))
                                         WeekCell("Vistas", (state.data.week.views ?: state.data.week.partialViews)?.let(::formatCreatorMetric) ?: "Pendiente",
                                             if (state.data.week.views == null && state.data.week.partialViews != null) "Datos parciales" else state.data.week.viewsDeltaPercent?.let { "${if (it >= 0) "+" else ""}${NumberFormat.getNumberInstance(Locale("es")).format(it)}% vs anterior" }
-                                                ?: if (state.data.week.views == null) viewsUnavailableDetail(state.data.week.viewsStatus) else "Sin comparativa", Modifier.weight(1f))
+                                                ?: if (state.data.week.views == null) viewsUnavailableDetail(state.data.week.viewsStatus) else "Sin comparativa", Modifier.weight(1f).clickable(enabled = state.data.week.viewsCoverage != null, role = Role.Button) { showViewsCoverage = true })
                                         val pending = state.data.pending
                                         val calendarCount = pending?.items?.size
                                         WeekCell("Calendario · hoy", calendarCount?.let { if (it == 0) "Al día" else formatCreatorMetric(it.toLong()) } ?: "—",
@@ -118,6 +119,11 @@ internal fun DashboardContent(
                                     if (state.data.week.views == null && state.data.week.partialViews != null) Text("Vistas parciales · faltan publicaciones o lecturas históricas.", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
                                     else if (state.data.week.views != null && state.data.week.viewsEstimated) Text("Vistas estimadas · observación diaria", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
                                     else if (state.data.week.viewsStatus == "collecting_history") Text("Estamos guardando el historial para calcular las vistas recibidas desde el inicio de la semana.", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
+                                    state.data.week.viewsCoverage?.let { coverage ->
+                                        TextButton(onClick = { showViewsCoverage = true }, modifier = Modifier.padding(start = 6.dp)) {
+                                            Text("${coverage.included} publicaciones incluidas · Ver detalle")
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -151,7 +157,42 @@ internal fun DashboardContent(
                 }
             }
         }
+        val coverage = success?.data?.week?.viewsCoverage
+        if (showViewsCoverage && coverage != null) {
+            ModalBottomSheet(onDismissRequest = { showViewsCoverage = false }, containerColor = colors.background) {
+                LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    item { Text("Detalle de vistas", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+                    item { Text("${coverage.included} publicaciones incluidas. Un video en dos redes cuenta dos veces.", style = MaterialTheme.typography.bodySmall) }
+                    coverage.platforms.forEach { group ->
+                        item("header:${group.platform}") {
+                            Column {
+                                Text("${platformName(group.platform)} · ${group.included} incluidas · ${group.excluded.size} fuera", fontWeight = FontWeight.SemiBold)
+                                if (group.baselineAt == null) Text("Falta una lectura de referencia al inicio de la semana.", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                            }
+                        }
+                        group.excluded.forEachIndexed { index, excluded ->
+                            item("excluded:${group.platform}:$index") {
+                                Column {
+                                    Text(excluded.title, fontWeight = FontWeight.SemiBold)
+                                    Text(viewsExclusionReason(excluded.reason), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
+}
+
+private fun viewsExclusionReason(reason: String): String = when (reason) {
+    "no_baseline" -> "Sin lectura de referencia al inicio de la semana"
+    "no_current_reading" -> "Sin lectura actual de esta publicación"
+    "unresolved_id" -> "Identificador de publicación pendiente"
+    "no_recent_reading" -> "Sin lectura reciente de esta plataforma"
+    "account_unavailable" -> "No se pudo confirmar la cuenta conectada"
+    "counter_decreased" -> "El contador disminuyó entre lecturas"
+    else -> "No se pudo comparar esta publicación"
 }
 
 @Composable

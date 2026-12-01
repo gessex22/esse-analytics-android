@@ -26,7 +26,20 @@ data class DashboardWeekDto(
     val viewsStatus: String? = null,
     val viewsPlatforms: List<String>? = null,
     val partialViews: Long? = null,
+    val viewsCoverage: DashboardViewsCoverageDto? = null,
 )
+
+@Serializable
+data class DashboardViewsCoverageDto(val included: Int, val platforms: List<DashboardViewsPlatformCoverageDto>)
+
+@Serializable
+data class DashboardViewsPlatformCoverageDto(
+    val platform: String, val included: Int, val capturedAt: String? = null,
+    val baselineAt: String? = null, val excluded: List<DashboardViewsExcludedDto> = emptyList(),
+)
+
+@Serializable
+data class DashboardViewsExcludedDto(val title: String, val reason: String)
 
 @Serializable
 data class DashboardPendingDto(
