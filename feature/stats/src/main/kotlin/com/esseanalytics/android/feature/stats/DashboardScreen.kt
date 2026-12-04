@@ -116,12 +116,12 @@ internal fun DashboardContent(
                                             success = calendarCount == 0)
                                     }
                                     if (state.viewsIncrease != null) Text("+${formatCreatorMetric(state.viewsIncrease)} vistas desde la última lectura válida", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp))
-                                    if (state.data.week.views == null && state.data.week.partialViews != null) Text("Vistas parciales · faltan publicaciones o lecturas históricas.", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
+                                    if (state.data.week.views == null && state.data.week.partialViews != null) Text("Vistas parciales · faltan lecturas comparables de algunas publicaciones.", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
                                     else if (state.data.week.views != null && state.data.week.viewsEstimated) Text("Vistas estimadas · observación diaria", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
                                     else if (state.data.week.viewsStatus == "collecting_history") Text("Estamos guardando el historial para calcular las vistas recibidas desde el inicio de la semana.", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
                                     state.data.week.viewsCoverage?.let { coverage ->
                                         TextButton(onClick = { showViewsCoverage = true }, modifier = Modifier.padding(start = 6.dp)) {
-                                            Text("${coverage.included} publicaciones incluidas · Ver detalle")
+                                            Text("Desglose de vistas · ${coverage.included} publicaciones")
                                         }
                                     }
                                 }
@@ -162,7 +162,7 @@ internal fun DashboardContent(
             ModalBottomSheet(onDismissRequest = { showViewsCoverage = false }, containerColor = colors.background) {
                 LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     item { Text("Detalle de vistas", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
-                    item { Text("${coverage.included} publicaciones incluidas. Un video en dos redes cuenta dos veces.", style = MaterialTheme.typography.bodySmall) }
+                    item { Text("${coverage.included} indica publicaciones por plataforma, no vistas. Se suman los aumentos de vistas desde el inicio de la semana, incluso en publicaciones anteriores. Un mismo contenido en dos redes cuenta una vez por red.", style = MaterialTheme.typography.bodySmall) }
                     coverage.platforms.forEach { group ->
                         item("header:${group.platform}") {
                             Column {
