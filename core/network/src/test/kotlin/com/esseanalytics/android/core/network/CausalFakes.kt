@@ -126,6 +126,9 @@ class FakeFileDao(private val files: List<FileEntity> = emptyList()) : FileDao {
 
     override suspend fun getImportNames(): List<String> = files.map { it.fileName }
 
+    override suspend fun cloudCopies(remoteId: String, userKey: String?, contentId: String?): List<FileEntity> =
+        files.filter { it.remoteLibraryVideoId == remoteId }
+
     override suspend fun findByRemoteLibraryVideoId(remoteId: String): FileEntity? =
         files.firstOrNull { it.remoteLibraryVideoId == remoteId }
 
@@ -151,7 +154,7 @@ open class FakeSyncApi : SyncApi {
     override suspend fun getWeeklyStats(timeZone: String, limit: Int): com.esseanalytics.android.core.network.dto.WeeklyStatsResponseDto = error("not used")
     override suspend fun getVideoDetail(platform: String?, platformId: String?, fileId: String?, fileName: String?): GroupStatsItemDto = error("not used")
 
-    override suspend fun getDashboardSummary(timeZone: String): com.esseanalytics.android.core.network.dto.DashboardSummaryDto = unexpected("dashboard-summary")
+    override suspend fun getDashboardSummary(cached: Int?, refresh: Int?, timeZone: String): com.esseanalytics.android.core.network.dto.DashboardSummaryDto = unexpected("dashboard-summary")
     val resolveIdentityRequests = mutableListOf<ResolveIdentityRequest>()
     val transitionRequests = mutableListOf<PlatformTransitionRequest>()
     val linkRequests = mutableListOf<ManualPlatformLinkRequest>()

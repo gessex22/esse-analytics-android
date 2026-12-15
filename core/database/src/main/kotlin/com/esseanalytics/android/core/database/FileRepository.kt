@@ -36,6 +36,9 @@ class FileRepository @Inject constructor(
 
     suspend fun getImportNames(): List<String> = fileDao.getImportNames()
 
+    suspend fun cloudCopies(remoteId: String, userKey: String?, contentId: String?): List<VideoFile> =
+        fileDao.cloudCopies(remoteId, userKey, contentId?.takeIf { it.isNotBlank() }).map { it.toDomain() }
+
     suspend fun findByRemoteLibraryVideoId(remoteId: String): VideoFile? =
         fileDao.findByRemoteLibraryVideoId(remoteId)?.toDomain()
 

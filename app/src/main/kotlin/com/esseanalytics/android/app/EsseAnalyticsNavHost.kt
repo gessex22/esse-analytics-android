@@ -70,6 +70,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.esseanalytics.android.core.network.dto.RemoteLibraryVideoDto
+import kotlinx.serialization.json.Json
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -465,6 +467,12 @@ private fun MainAppScaffold(
                     composable(Routes.LIBRARY) {
                         LibraryScreen(
                             onImportClick = { navController.navigate(Routes.INGEST) },
+                            onOpenRemoteUpload = { video ->
+                                navController.navigate(Routes.UPLOAD)
+                                navController.currentBackStackEntry?.savedStateHandle?.set(
+                                    "cloudDraft", Json.encodeToString(RemoteLibraryVideoDto.serializer(), video.copy(platformLinks = emptyList()))
+                                )
+                            },
                             onOpenUpload = { fileId -> navController.navigate("${Routes.UPLOAD}?fileId=$fileId") },
                             username = username,
                             onProfileClick = { navController.navigate(Routes.SETTINGS) },
@@ -488,6 +496,11 @@ private fun MainAppScaffold(
                             onProfileClick = { navController.navigate(Routes.SETTINGS) },
                             isRefreshing = isAnyRefreshing,
                             initialFileId = fileId,
+                            initialRemote = remember(uploadEntry) {
+                                uploadEntry.savedStateHandle.get<String>("cloudDraft")?.let {
+                                    Json.decodeFromString(RemoteLibraryVideoDto.serializer(), it)
+                                }
+                            },
                             canUseCloudStorage = canUseCloudStorage,
                             onPublishedAllSuccess = {
                                 navController.navigate(Routes.DASHBOARD) {

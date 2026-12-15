@@ -100,6 +100,9 @@ import com.esseanalytics.android.core.designsystem.theme.TiktokPink
 import com.esseanalytics.android.core.designsystem.theme.YoutubeRed
 import com.esseanalytics.android.core.model.Platform
 import com.esseanalytics.android.core.model.VideoFile
+import com.esseanalytics.android.core.model.ContentStatus
+import com.esseanalytics.android.core.model.FileStatus
+import com.esseanalytics.android.core.network.dto.RemoteLibraryVideoDto
 import com.esseanalytics.android.core.network.dto.LocalPcVideoDto
 import com.esseanalytics.android.core.network.util.withCanonicalPlatformState
 import java.io.File
@@ -117,6 +120,7 @@ fun UploadScreen(
     onProfileClick: () -> Unit = {},
     isRefreshing: Boolean = false,
     initialFileId: Long? = null,
+    initialRemote: RemoteLibraryVideoDto? = null,
     canUseCloudStorage: Boolean = false,
     // Se llama tras un éxito TOTAL (todas las plataformas elegidas
     // publicadas) -- EsseAnalyticsNavHost lo usa para redirigir a Inicio.
@@ -140,6 +144,7 @@ fun UploadScreen(
                 username = username,
                 onProfileClick = onProfileClick,
                 initialFileId = initialFileId,
+                initialRemote = initialRemote,
                 canUseCloudStorage = canUseCloudStorage,
                 onPublishedAllSuccess = onPublishedAllSuccess,
                 lanPublishContent = lanPublishContent,
@@ -156,6 +161,7 @@ private fun UploadScreenContent(
     username: String,
     onProfileClick: () -> Unit,
     initialFileId: Long?,
+    initialRemote: RemoteLibraryVideoDto?,
     canUseCloudStorage: Boolean,
     onPublishedAllSuccess: () -> Unit,
     lanPublishContent: @Composable (LocalPcVideoDto, String, () -> Unit) -> Unit,
@@ -181,6 +187,8 @@ private fun UploadScreenContent(
     val lanVideos by viewModel.lanVideos.collectAsState()
     val lanBaseUrl by viewModel.lanBaseUrl.collectAsState()
     val lanLoadError by viewModel.lanLoadError.collectAsState()
+    val cloudSelection by viewModel.cloudSelection.collectAsState()
+    val cloudFile by viewModel.cloudFile.collectAsState()
     var selectedFile by remember { mutableStateOf<VideoFile?>(null) }
     var selectedLan by remember { mutableStateOf<Pair<LocalPcVideoDto, String>?>(null) }
     var showSuccessDialog by remember { mutableStateOf(false) }
@@ -206,7 +214,6 @@ private fun UploadScreenContent(
     // lista empujándolo de vuelta al formulario sin que él lo pidiera.
     var browsingList by rememberSaveable { mutableStateOf(false) }
     var galleryPickerOpen by rememberSaveable { mutableStateOf(false) }
-    var sourceRequestId by rememberSaveable { mutableStateOf(0L) }
     val isVideoImportInProgress = isVideoImporting || isGalleryImporting || importingRemoteId != null || galleryImportSelection != null
     var selectedPickerSource by rememberSaveable { mutableStateOf<String?>(null) }
     val pickerSources = buildList {
@@ -228,7 +235,6 @@ private fun UploadScreenContent(
     val openGallery = {
         if (!galleryPickerOpen && !isVideoImportInProgress) {
             browsingList = true
-            sourceRequestId += 1L
             galleryPickerOpen = true
             viewModel.clearGalleryImportError()
             galleryPicker.launch(
@@ -246,11 +252,17 @@ private fun UploadScreenContent(
     // resolver de una corrida anterior (proceso muerto a mitad de publicar,
     // ver PendingBatchStore), mostrar ESE archivo es más útil que el
     // pendiente más nuevo cualquiera.
+    var remoteConsumed by rememberSaveable(initialRemote?._id) { mutableStateOf(false) }
+    LaunchedEffect(initialRemote?._id, pendingBatchFileId) {
+        if (!remoteConsumed && initialRemote != null && pendingBatchFileId == null && !browsingList && cloudSelection == null) {
+            viewModel.importFromRemote(initialRemote)
+        }
+    }
     LaunchedEffect(initialFileId, pendingBatchFileId, files, isVideoImportInProgress, galleryImportSelection, galleryImportError) {
-        if (selectedFile == null && selectedLan == null && !browsingList && !isVideoImportInProgress && galleryImportSelection == null && galleryImportError == null) {
+        if ((pendingBatchFileId != null || (initialRemote == null && cloudSelection == null)) && selectedFile == null && selectedLan == null && !browsingList && !isVideoImportInProgress && galleryImportSelection == null && galleryImportError == null) {
             selectedFile = when {
                 pendingBatchFileId != null -> files.find { it.id == pendingBatchFileId }
-                initialFileId != null -> files.find { it.id == initialFileId }
+                initialFileId != null -> files.find { it.id == initialFileId } ?: viewModel.fileFromLibrary(initialFileId)
                 else -> files.firstOrNull()
             }
         }
@@ -290,6 +302,7 @@ private fun UploadScreenContent(
             onDismiss = {
                 showSuccessDialog = false
                 viewModel.dismissBatch()
+                viewModel.leaveCloudForm()
                 selectedFile = null
                 browsingList = false
                 onPublishedAllSuccess()
@@ -304,7 +317,18 @@ private fun UploadScreenContent(
     // traer su lista.
     Column(modifier = modifier.fillMaxSize()) {
         val currentLan = selectedLan
-        val current = selectedFile
+        val cloud = cloudSelection ?: initialRemote?.takeUnless { remoteConsumed || browsingList || pendingBatchFileId != null }
+        val draft = remember(cloud) {
+            cloud?.let {
+                VideoFile(fileName = it.fileName, filePath = "", remoteLibraryVideoId = it._id,
+                    status = FileStatus.PENDIENTE, contentStatus = ContentStatus.BORRADOR,
+                    platforms = it.platforms.mapNotNull(Platform::fromApiValue),
+                    platformsDiscarded = it.platformsDiscarded.mapNotNull(Platform::fromApiValue))
+            }
+        }
+        val ready = cloudFile?.takeIf { cloud != null && it.remoteLibraryVideoId == cloud._id }
+        val current = if (pendingBatchFileId != null && selectedFile != null) selectedFile
+            else ready?.let { imported -> files.firstOrNull { it.id == imported.id } ?: imported } ?: draft ?: selectedFile
         if (currentLan != null) {
             lanPublishContent(currentLan.first, currentLan.second) {
                 selectedLan = null
@@ -369,16 +393,8 @@ private fun UploadScreenContent(
                                     modifier = Modifier.animateItem(fadeInSpec = tween(160), placementSpec = tween(200), fadeOutSpec = tween(100)),
                                     onClick = {
                                         if (!isVideoImportInProgress && !galleryPickerOpen) {
-                                            sourceRequestId += 1L
-                                            val requestId = sourceRequestId
                                             browsingList = true
-                                            viewModel.importFromRemote(video) { file ->
-                                                if (requestId == sourceRequestId && file != null) {
-                                                    selectedFile = file
-                                                    selectedLan = null
-                                                    browsingList = false
-                                                }
-                                            }
+                                            viewModel.importFromRemote(video)
                                         }
                                     },
                                 )
@@ -404,7 +420,6 @@ private fun UploadScreenContent(
                                     enabled = !isVideoImportInProgress && !galleryPickerOpen,
                                     onClick = {
                                         if (!isVideoImportInProgress && !galleryPickerOpen) {
-                                            sourceRequestId += 1L
                                             selectedFile = null
                                             selectedLan = video to currentLanBaseUrl
                                             browsingList = false
@@ -443,7 +458,6 @@ private fun UploadScreenContent(
                                 enabled = !isVideoImportInProgress && !galleryPickerOpen,
                                 onClick = {
                                     if (!isVideoImportInProgress && !galleryPickerOpen) {
-                                        sourceRequestId += 1L
                                         selectedFile = file
                                         selectedLan = null
                                         browsingList = false
@@ -462,12 +476,17 @@ private fun UploadScreenContent(
             val batchForCurrent = activeBatch?.takeIf { it.fileId == current.id }
             PublishForm(
                 file = current,
+                preparing = current === draft,
+                preparationError = remoteImportError,
+                retry = { cloud?.let(viewModel::importFromRemote) },
                 viewModel = viewModel,
                 activeBatch = batchForCurrent,
                 username = username,
                 onProfileClick = onProfileClick,
                 onBackToList = {
                     viewModel.refreshPlatformStates()
+                    remoteConsumed = true
+                    viewModel.leaveCloudForm()
                     selectedFile = null
                     browsingList = true
                 },
@@ -593,15 +612,23 @@ private fun UploadThumbnail(thumbnailPath: String?) {
 @Composable
 private fun PublishForm(
     file: VideoFile,
+    preparing: Boolean,
+    preparationError: String?,
+    retry: () -> Unit,
     viewModel: UploadViewModel,
     activeBatch: PublishBatchState?,
     username: String,
     onProfileClick: () -> Unit,
     onBackToList: () -> Unit,
 ) {
-    var title by remember(file.id) { mutableStateOf(file.fileName.substringBeforeLast('.')) }
-    var description by remember(file.id) { mutableStateOf("") }
-    var selectedPlatforms by remember(file.id) {
+    val draftKey = file.remoteLibraryVideoId?.let { "cloud:$it" } ?: "local:${file.id}"
+    var readable by remember(file.id, file.filePath) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(file.id, file.filePath) {
+        if (!preparing) readable = viewModel.readable(file)
+    }
+    var title by remember(draftKey) { mutableStateOf(file.fileName.substringBeforeLast('.')) }
+    var description by remember(draftKey) { mutableStateOf("") }
+    var selectedPlatforms by remember(draftKey) {
         mutableStateOf(
             Platform.publishable.filter { it !in file.platforms && it !in file.platformsDiscarded }.toSet(),
         )
@@ -612,13 +639,13 @@ private fun PublishForm(
         // volver a publicar; el usuario puede volver a seleccionarlo después.
         selectedPlatforms = selectedPlatforms - (file.platforms + file.platformsDiscarded).toSet()
     }
-    var thumbnailOffsetSec by remember(file.id) { mutableFloatStateOf(0f) }
-    var crossPostFacebook by remember(file.id) { mutableStateOf(false) }
-    var publicationOptions by remember(file.id) { mutableStateOf(PlatformPublicationOptions()) }
+    var thumbnailOffsetSec by remember(draftKey) { mutableFloatStateOf(0f) }
+    var crossPostFacebook by remember(draftKey) { mutableStateOf(false) }
+    var publicationOptions by remember(draftKey) { mutableStateOf(PlatformPublicationOptions()) }
     val tiktokCreator by viewModel.tiktokCreator.collectAsState()
     val tiktokCreatorLoading by viewModel.tiktokCreatorLoading.collectAsState()
     val tiktokCreatorError by viewModel.tiktokCreatorError.collectAsState()
-    LaunchedEffect(file.id, Platform.TIKTOK in selectedPlatforms) {
+    LaunchedEffect(draftKey, Platform.TIKTOK in selectedPlatforms) {
         if (Platform.TIKTOK in selectedPlatforms) viewModel.loadTiktokCreator()
     }
     val optionsError = publicationOptions.validationError(selectedPlatforms, tiktokCreator, file.duracionSegundos)
@@ -660,6 +687,19 @@ private fun PublishForm(
                 file.fileName, file.duracionSegundos,
                 onChangeVideo = { if (isPublishing) showExitConfirmation = true else onBackToList() },
             ) { UploadThumbnail(file.thumbnailPath) }
+
+            if (readable == false) {
+                Text("El archivo no está disponible. Elegí el video de nuevo desde Nube o desde tu dispositivo.")
+            }
+            if (preparing) {
+                if (preparationError == null) {
+                    Text("Preparando el video…")
+                    androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else {
+                    Text(preparationError)
+                    TextButton(onClick = retry) { Text("Reintentar descarga") }
+                }
+            }
 
             AnimatedVisibility(visible = isPublishing) {
                 PublishingBatchBlock(
@@ -764,7 +804,7 @@ private fun PublishForm(
             selectedPlatforms = if (crossPostFacebook && Platform.INSTAGRAM in selectedPlatforms) selectedPlatforms + Platform.FACEBOOK else selectedPlatforms,
             isPublishing = isPublishing,
             onPublish = {
-                viewModel.publish(
+                if (preparing || readable != true) false else viewModel.publish(
                     file,
                     selectedPlatforms,
                     title,
@@ -774,7 +814,7 @@ private fun PublishForm(
                     options = publicationOptions,
                 )
             },
-            enabled = !isPublishing && selectedPlatforms.isNotEmpty() && title.isNotBlank() && optionsError == null,
+            enabled = !preparing && readable == true && !isPublishing && selectedPlatforms.isNotEmpty() && title.isNotBlank() && optionsError == null,
             message = optionsError,
             confirmationKey = file.id,
             completedAttemptKey = activeBatch?.takeUnless { it.isActive }?.operationId,

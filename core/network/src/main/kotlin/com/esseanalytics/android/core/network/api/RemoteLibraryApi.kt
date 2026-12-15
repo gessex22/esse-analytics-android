@@ -26,6 +26,10 @@ import retrofit2.http.Streaming
 // video (mismo orden que RemoteLibraryAPI.upload en iOS).
 interface RemoteLibraryApi {
     @Headers("Cache-Control: no-cache")
+    @GET("api/remote-library/videos/{id}")
+    suspend fun getVideo(@Path("id") id: String): RemoteLibraryUploadResponse
+
+    @Headers("Cache-Control: no-cache")
     @GET("api/remote-library/videos")
     suspend fun listVideos(
         @Query("limit") limit: Int = 100,

@@ -27,7 +27,7 @@ fun RemoteVideoDetailSheet(
     video: RemoteLibraryVideoDto,
     onDismiss: () -> Unit,
     streamUrl: String? = null,
-    onPublish: (() -> Unit)? = null,
+    onPublish: ((RemoteLibraryVideoDto) -> Unit)? = null,
     viewModel: RemoteVideoEditViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(video._id) {
@@ -42,7 +42,7 @@ fun RemoteVideoDetailSheet(
     val saveErrorMessage by viewModel.saveErrorMessage.collectAsState()
     val saveRunning = appSaveStatus is VideoSaveStatus.Running ||
         gallerySaveStatus is VideoSaveStatus.Running
-    val shown = current ?: video
+    val shown = current?.takeIf { it._id == video._id } ?: video
     var linkEditorPlatform by remember { mutableStateOf<Platform?>(null) }
     var linkEditorText by remember { mutableStateOf("") }
 
@@ -74,8 +74,8 @@ fun RemoteVideoDetailSheet(
                 DetailPrimaryAction(
                     text = "Publicar",
                     icon = Icons.Outlined.CloudUpload,
-                    enabled = !saveRunning,
-                    onClick = publish,
+                    enabled = !saveRunning && !isSaving,
+                    onClick = { publish(shown) },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(10.dp))

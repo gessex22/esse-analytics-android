@@ -332,14 +332,24 @@ class UploadViewModel @Inject constructor(
         }
     }
 
-    // Baja el video elegido de Nube y lo entrega como un VideoFile normal --
-    // el caller lo usa exactamente igual que si viniera de `files` (mismo
-    // publish() de acá abajo, sin código nuevo del lado de publicar).
-    fun importFromRemote(video: RemoteLibraryVideoDto, onResult: (VideoFile?) -> Unit) {
+    private val _cloudSelection = MutableStateFlow<RemoteLibraryVideoDto?>(null)
+    val cloudSelection = _cloudSelection.asStateFlow()
+    private val _cloudFile = MutableStateFlow<VideoFile?>(null)
+    val cloudFile = _cloudFile.asStateFlow()
+
+    fun leaveCloudForm() {
+        _cloudSelection.value = null
+        _cloudFile.value = null
+        _remoteImportError.value = null
+    }
+
+    fun importFromRemote(video: RemoteLibraryVideoDto) {
         if (videoImportInProgress || _galleryImportSelection.value != null) return
         videoImportInProgress = true
         _isVideoImporting.value = true
         _remoteImportError.value = null
+        _cloudFile.value = null
+        _cloudSelection.value = video
         viewModelScope.launch {
             _importingRemoteId.value = video._id
             try {
@@ -352,7 +362,9 @@ class UploadViewModel @Inject constructor(
                     null
                 }
                 if (result is ImportResult.Error) _remoteImportError.value = result.message
-                onResult((result as? ImportResult.Success)?.file)
+                if (_cloudSelection.value?._id == video._id) {
+                    _cloudFile.value = (result as? ImportResult.Success)?.file
+                } else _remoteImportError.value = null
             } finally {
                 _importingRemoteId.value = null
                 videoImportInProgress = false
@@ -392,6 +404,11 @@ class UploadViewModel @Inject constructor(
         if (_galleryImportSelection.value?.requestId == requestId) _galleryImportSelection.value = null
     }
 
+    suspend fun fileFromLibrary(id: Long): VideoFile? =
+        fileRepository.findById(id)?.takeUnless { it.status == com.esseanalytics.android.core.model.FileStatus.ELIMINADO_DISCO }
+
+    suspend fun readable(file: VideoFile): Boolean = importUseCase.isReadable(file)
+
     fun publish(
         file: VideoFile,
         platforms: Set<Platform>,
@@ -401,7 +418,7 @@ class UploadViewModel @Inject constructor(
         crossPostFacebook: Boolean = false,
         options: PlatformPublicationOptions = PlatformPublicationOptions(),
     ): Boolean {
-        if (platforms.isEmpty() || _activeBatch.value?.isActive == true) return false
+        if (file.id <= 0 || file.filePath.isBlank() || platforms.isEmpty() || _activeBatch.value?.isActive == true) return false
         options.validationError(platforms, _tiktokCreator.value, file.duracionSegundos)?.let {
             _blockedConfirmationError.value = it
             return false

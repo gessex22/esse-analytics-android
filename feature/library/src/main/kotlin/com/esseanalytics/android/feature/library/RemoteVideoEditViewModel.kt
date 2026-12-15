@@ -38,6 +38,7 @@ class RemoteVideoEditViewModel @Inject constructor(
     @PlatformOkHttp private val platformOkHttpClient: OkHttpClient,
     private val fileRepository: FileRepository,
     private val importUseCase: ImportUseCase,
+    private val remoteApi: com.esseanalytics.android.core.network.api.RemoteLibraryApi,
     private val remoteGallerySaver: RemoteGallerySaver,
 ) : ViewModel(), VideoDetailEditor {
     private val _video = MutableStateFlow<RemoteLibraryVideoDto?>(null)
@@ -65,7 +66,7 @@ class RemoteVideoEditViewModel @Inject constructor(
             val existing = runCatching {
                 fileRepository.findByRemoteLibraryVideoId(remoteLibraryVideoId)
             }.getOrNull()
-            if (_video.value?._id == remoteLibraryVideoId && existing != null) {
+            if (_video.value?._id == remoteLibraryVideoId && existing != null && importUseCase.isReadable(existing)) {
                 saveCoordinator.markSaved(VideoSaveTarget.APP)
             }
         }
@@ -134,20 +135,42 @@ class RemoteVideoEditViewModel @Inject constructor(
     }
 
     override fun discardPending(platform: Platform) {
-        val current = _video.value ?: return
-        if (platform.apiValue in current.platforms || platform.apiValue in current.platformsDiscarded) return
-        val session = requireCausalIdentity(current) ?: return
+        val initial = _video.value ?: return
+        val key = platform.apiValue
+        val user = tokenStore.currentUser?.id ?: run {
+            _errorMessage.value = "Iniciá sesión para descartar."
+            return
+        }
+        if (_isSaving.value || key in initial.platforms || key in initial.platformsDiscarded) return
+        _isSaving.value = true
         viewModelScope.launch {
             _errorMessage.value = null
-            _video.value = current.copy(platformsDiscarded = current.platformsDiscarded + platform.apiValue)
-            runCatching {
+            try {
+                val current = if (initial.contentId.isNullOrBlank() || initial.platformRev?.get(key) == null) {
+                    remoteApi.getVideo(initial._id).video
+                } else initial
+                if (_video.value != initial || tokenStore.currentUser?.id != user) return@launch
+                check(current._id == initial._id && (initial.contentId.isNullOrBlank() || current.contentId == initial.contentId)) {
+                    "El video cambió. Volvé a abrir el detalle."
+                }
+                _video.value = current
+                if (key in current.platforms || key in current.platformsDiscarded) return@launch
+                val session = requireCausalIdentity(current) ?: return@launch
+                val revision = checkNotNull(current.platformRev?.get(key)) { "Falta la revisión. Actualizá Nube." }
                 platformTransitionRepository.enqueueKnownTransition(
                     userKey = session.userKey, contentId = session.contentId, remoteLibraryVideoId = current._id,
                     clientFileId = null, fileName = current.fileName, platform = platform,
-                    action = ACTION_DISCARD, baseVersion = current.platformRev?.get(platform.apiValue),
+                    action = ACTION_DISCARD, baseVersion = revision,
                 )
-            }.onFailure { _video.value = current; _errorMessage.value = it.message ?: "No se pudo descartar." }
-                .onSuccess { triggerFlush() }
+                if (_video.value == current) _video.value = current.copy(platformsDiscarded = current.platformsDiscarded + key)
+                triggerFlush()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _errorMessage.value = error.message ?: "No se pudo descartar."
+            } finally {
+                _isSaving.value = false
+            }
         }
     }
 
@@ -233,7 +256,7 @@ class RemoteVideoEditViewModel @Inject constructor(
     private fun requireCausalIdentity(video: RemoteLibraryVideoDto): CausalSession? {
         val userKey = tokenStore.currentUser?.id
         val contentId = video.contentId
-        if (userKey == null || contentId == null || video.platformRev == null) {
+        if (userKey == null || contentId.isNullOrBlank() || video.platformRev == null) {
             _errorMessage.value =
                 "Este video no tiene identidad causal para editar. Volvé a sincronizar la Nube."
             return null

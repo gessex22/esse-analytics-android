@@ -79,6 +79,7 @@ class ImportUseCaseInstrumentedTest {
             context = context,
         ),
         nameAllocator = ImportVideoNameAllocator(context, repository),
+        tokenStore = TokenStore(context),
     )
 
     private fun video(id: String) = RemoteLibraryVideoDto(
@@ -88,6 +89,7 @@ class ImportUseCaseInstrumentedTest {
     )
 
     private fun api(stream: suspend (String) -> ResponseBody) = object : RemoteLibraryApi {
+        override suspend fun getVideo(id: String): RemoteLibraryUploadResponse = error("unused")
         override suspend fun listVideos(limit: Int, skip: Int): RemoteLibraryListResponse = error("unused")
         override suspend fun uploadThumbnail(id: String, thumbnail: MultipartBody.Part): RemoteLibraryUploadResponse = error("unused")
         override suspend fun streamVideo(id: String): ResponseBody = stream(id)
@@ -114,6 +116,16 @@ class ImportUseCaseInstrumentedTest {
             assertEquals("cloud-once", second.file.remoteLibraryVideoId)
             assertTrue(File(first.file.filePath).isFile)
             assertTrue(File(first.file.filePath).readBytes().contentEquals(bytes))
+            assertTrue(File(first.file.filePath).delete())
+            val repaired = useCase.importFromRemoteLibrary(video("cloud-once")) as ImportResult.Success
+            try {
+                assertEquals(2, downloads.get())
+                assertEquals(first.file.id, repaired.file.id)
+                assertEquals(first.file.clientFileId, repaired.file.clientFileId)
+                assertTrue(File(repaired.file.filePath).readBytes().contentEquals(bytes))
+            } finally {
+                File(repaired.file.filePath).delete()
+            }
             assertEquals(1, repository.observeCount().let { it.first() })
         } finally {
             File(first.file.filePath).delete()

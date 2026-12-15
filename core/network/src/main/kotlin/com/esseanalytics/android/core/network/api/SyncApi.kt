@@ -56,7 +56,11 @@ interface SyncApi {
 
     @GET("api/sync/dashboard-summary")
     @retrofit2.http.Headers("Cache-Control: no-cache")
-    suspend fun getDashboardSummary(@Query("timeZone") timeZone: String): com.esseanalytics.android.core.network.dto.DashboardSummaryDto
+    suspend fun getDashboardSummary(
+        @Query("cached") cached: Int?,
+        @Query("refresh") refresh: Int?,
+        @Query("timeZone") timeZone: String,
+    ): com.esseanalytics.android.core.network.dto.DashboardSummaryDto
 
     @PATCH("api/sync/catalog-name")
     suspend fun updateCatalogDisplayName(@Body body: CatalogDisplayNameRequestDto): Response<CatalogDisplayNameResponseDto>

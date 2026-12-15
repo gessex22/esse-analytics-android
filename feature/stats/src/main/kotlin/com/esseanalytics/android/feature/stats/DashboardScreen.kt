@@ -58,7 +58,7 @@ fun DashboardScreen(
         if (hasResumed) viewModel.refresh() else hasResumed = true
     }
     StudioTheme {
-        DashboardContent(state, viewModel::refresh, onVideo = { onVideoClick(it.detailSelection()) }, onPendingAction = onPendingAction, modifier = modifier)
+        DashboardContent(state, { viewModel.refresh(manual = true) }, onVideo = { onVideoClick(it.detailSelection()) }, onPendingAction = onPendingAction, modifier = modifier)
     }
 }
 
@@ -96,30 +96,63 @@ internal fun DashboardContent(
                     }
                     is DashboardUiState.Success -> {
                         state.refreshError?.let { item("refreshError") { RefreshErrorBanner(it) } }
+                        state.data.metricsUpdatedAt?.let { stamp ->
+                            val formatted = runCatching {
+                                java.time.Instant.parse(stamp).atZone(java.time.ZoneId.systemDefault())
+                                    .format(java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm"))
+                            }.getOrNull()
+                            if (formatted != null) item("lastReading") {
+                                Text("Última lectura de vistas · $formatted", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        if (state.data.refreshThrottled) item("throttled") {
+                            Text("Esperá un minuto entre actualizaciones.", style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (state.data.refreshErrors.isNotEmpty()) item("providerErrors") {
+                            Text("Sin actualizar · " + state.data.refreshErrors.joinToString(), style = MaterialTheme.typography.bodySmall)
+                        }
                         if (state.compatibilityMode) item("compatibility") {
                             Text("El servidor necesita actualizarse para mostrar el resumen completo. Tus publicaciones disponibles se muestran abajo.", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                         }
                         item("subscribers") { SubscribersTile(state.data.followers, expanded, { expanded = !expanded }) }
                         item("week") {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                SectionTitle("Esta semana")
+                                SectionTitle(if (state.data.recentStats == null) "Esta semana" else "Actividad reciente")
                                 DashboardCard {
                                     Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.Top) {
                                         WeekCell("Publicaciones", state.data.week.publications?.let { formatCreatorMetric(it.toLong()) } ?: "—", when (state.data.week.publications) { null -> "No disponible"; 0 -> "Sin videos"; else -> "Esta semana" }, Modifier.weight(1f))
+                                        val recent = state.data.recentStats
+                                        if (recent != null) {
+                                            val count = if (recent.videos == 1) "Último video" else "Últimos ${recent.videos} videos"
+                                            val publications = if (recent.publications > recent.videos) " · ${recent.publications} publicaciones" else ""
+                                            val span = if (recent.spanDays == 0) "" else " en ${recent.spanDays} ${if (recent.spanDays == 1) "día" else "días"}"
+                                            val partial = recent.measuredPublications < recent.publications
+                                            WeekCell(if (partial) "Vistas parciales" else "Vistas acumuladas",
+                                                (recent.views ?: recent.partialViews)?.let(::formatCreatorMetric) ?: "Pendiente",
+                                                if (recent.videos == 0) "Sin publicaciones" else "$count$publications$span", Modifier.weight(1f))
+                                        } else {
                                         WeekCell("Vistas", (state.data.week.views ?: state.data.week.partialViews)?.let(::formatCreatorMetric) ?: "Pendiente",
                                             if (state.data.week.views == null && state.data.week.partialViews != null) "Datos parciales" else state.data.week.viewsDeltaPercent?.let { "${if (it >= 0) "+" else ""}${NumberFormat.getNumberInstance(Locale("es")).format(it)}% vs anterior" }
                                                 ?: if (state.data.week.views == null) viewsUnavailableDetail(state.data.week.viewsStatus) else "Sin comparativa", Modifier.weight(1f).clickable(enabled = state.data.week.viewsCoverage != null, role = Role.Button) { showViewsCoverage = true })
+                                        }
                                         val pending = state.data.pending
                                         val calendarCount = pending?.items?.size
                                         WeekCell("Calendario · hoy", calendarCount?.let { if (it == 0) "Al día" else formatCreatorMetric(it.toLong()) } ?: "—",
                                             "", Modifier.weight(1f).clickable(enabled = pending != null, role = Role.Button) { showPending = true }, (calendarCount ?: 0) > 0,
                                             success = calendarCount == 0)
                                     }
+                                    val recent = state.data.recentStats
+                                    if (recent != null && recent.measuredPublications < recent.publications) {
+                                        Text("Vistas de ${recent.measuredPublications} de ${recent.publications} publicaciones",
+                                            style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(12.dp))
+                                    }
+                                    if (recent == null) {
                                     if (state.viewsIncrease != null) Text("+${formatCreatorMetric(state.viewsIncrease)} vistas desde la última lectura válida", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp))
                                     if (state.data.week.views == null && state.data.week.partialViews != null) Text("Vistas parciales · faltan lecturas comparables de algunas publicaciones.", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
                                     else if (state.data.week.views != null && state.data.week.viewsEstimated) Text("Vistas estimadas · observación diaria", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
                                     else if (state.data.week.viewsStatus == "collecting_history") Text("Estamos guardando el historial para calcular las vistas recibidas desde el inicio de la semana.", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp))
-                                    state.data.week.viewsCoverage?.let { coverage ->
+                                    }
+                                    state.data.week.viewsCoverage?.takeIf { recent == null }?.let { coverage ->
                                         TextButton(onClick = { showViewsCoverage = true }, modifier = Modifier.padding(start = 6.dp)) {
                                             Text("Desglose de vistas · ${coverage.included} publicaciones")
                                         }
@@ -157,7 +190,7 @@ internal fun DashboardContent(
                 }
             }
         }
-        val coverage = success?.data?.week?.viewsCoverage
+        val coverage = success?.data?.takeIf { it.recentStats == null }?.week?.viewsCoverage
         if (showViewsCoverage && coverage != null) {
             ModalBottomSheet(onDismissRequest = { showViewsCoverage = false }, containerColor = colors.background) {
                 LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

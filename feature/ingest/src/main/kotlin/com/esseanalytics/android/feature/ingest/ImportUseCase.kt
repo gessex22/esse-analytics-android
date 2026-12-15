@@ -23,6 +23,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.coroutineContext
 import java.io.File
 import java.security.MessageDigest
@@ -57,7 +59,9 @@ class ImportUseCase @Inject constructor(
     private val remoteLibraryApi: RemoteLibraryApi,
     private val catalogRegistrationOutbox: CatalogRegistrationOutbox,
     private val nameAllocator: ImportVideoNameAllocator,
+    private val tokenStore: com.esseanalytics.android.core.datastore.TokenStore,
 ) {
+    private val cloudSaveMutex = Mutex()
     suspend fun import(
         uri: Uri,
         canPersist: Boolean = false,
@@ -161,15 +165,31 @@ class ImportUseCase @Inject constructor(
     // había bajado este MISMO video antes, se reusa el archivo local en vez
     // de descargarlo de nuevo (evita duplicados en Videos → Todos apenas se
     // toca "Publicar" más de una vez desde Nube).
-    suspend fun importFromRemoteLibrary(video: RemoteLibraryVideoDto): ImportResult = withContext(Dispatchers.IO) {
+    suspend fun isReadable(file: VideoFile): Boolean = withContext(Dispatchers.IO) {
+        if (file.filePath.startsWith("content://")) {
+            try {
+                context.contentResolver.openInputStream(Uri.parse(file.filePath))?.use { it.read() >= 0 } == true
+            } catch (_: java.io.IOException) { false }
+            catch (_: SecurityException) { false }
+        } else File(file.filePath).run { isFile && canRead() && length() > 0 }
+    }
+
+    suspend fun importFromRemoteLibrary(video: RemoteLibraryVideoDto): ImportResult {
+        val account = tokenStore.currentUser?.id
+        return cloudSaveMutex.withLock { prepareCloudFile(video, account) }
+    }
+
+    private suspend fun prepareCloudFile(video: RemoteLibraryVideoDto, account: String?): ImportResult = withContext(Dispatchers.IO) {
         var downloadedFile: File? = null
         var thumbnailFile: File? = null
         var committed = false
         try {
-            val existing = fileRepository.findByRemoteLibraryVideoId(video._id)
+            check(tokenStore.currentUser?.id == account) { "La sesión cambió." }
+            val copies = fileRepository.cloudCopies(video._id, account, video.contentId)
+            val existing = copies.firstOrNull { isReadable(it) }
             if (existing != null) {
                 val hash = existing.contentSha256 ?: File(existing.filePath).takeIf(File::isFile)?.let(::sha256)
-                val merged = mergePlatformsFromRemote(existing, video).copy(contentSha256 = hash)
+                val merged = mergePlatformsFromRemote(existing, video).copy(contentSha256 = hash, remoteLibraryVideoId = video._id)
                 if (merged != existing) fileRepository.update(merged)
                 hash?.let { enqueueCatalogBestEffort(merged, it) }
                 return@withContext ImportResult.Success(merged)
@@ -180,8 +200,11 @@ class ImportUseCase @Inject constructor(
             val destination = File(videosDir, "${UUID.randomUUID()}.$extension")
             downloadedFile = destination
 
-            remoteLibraryApi.streamVideo(video._id).byteStream().use { input ->
-                destination.outputStream().use { output -> input.copyTo(output) }
+            remoteLibraryApi.streamVideo(video._id).use { body ->
+                val bytes = destination.outputStream().use { output -> body.byteStream().copyTo(output) }
+                check(bytes > 0 && (body.contentLength() < 0 || bytes == body.contentLength())) {
+                    "La descarga quedó incompleta. Volvé a intentarlo."
+                }
             }
             val contentSha256 = sha256(destination)
 
@@ -210,9 +233,21 @@ class ImportUseCase @Inject constructor(
                 remoteLibraryVideoId = video._id,
                 contentSha256 = contentSha256,
             )
-            val id = fileRepository.insert(videoFile)
+            coroutineContext.ensureActive()
+            check(tokenStore.currentUser?.id == account) { "La sesión cambió." }
+            val missing = copies.firstOrNull { it.remoteLibraryVideoId == video._id }
+            val imported = if (missing == null) {
+                videoFile.copy(id = fileRepository.insert(videoFile))
+            } else {
+                val latest = fileRepository.findByRemoteLibraryVideoId(video._id)
+                check(latest != null && latest.id == missing.id) { "El video cambió durante la descarga." }
+                mergePlatformsFromRemote(latest, video).copy(
+                    filePath = videoFile.filePath, thumbnailPath = videoFile.thumbnailPath,
+                    contentSha256 = contentSha256,
+                    status = if (latest.status == FileStatus.ELIMINADO_DISCO) FileStatus.PENDIENTE else latest.status,
+                ).also { fileRepository.update(it) }
+            }
             committed = true
-            val imported = videoFile.copy(id = id)
             enqueueCatalogBestEffort(imported, contentSha256)
             ImportResult.Success(imported)
         } catch (cancelled: CancellationException) {

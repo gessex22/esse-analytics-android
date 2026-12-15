@@ -49,7 +49,7 @@ class DashboardViewModel @Inject constructor(
 
     init { refresh() }
 
-    fun refresh() {
+    fun refresh(manual: Boolean = false) {
         val requestedGeneration = ++generation
         val requestedSession = tokenStore.token
         loadJob?.cancel()
@@ -63,7 +63,7 @@ class DashboardViewModel @Inject constructor(
             _uiState.value = previous?.copy(isRefreshing = true, refreshError = null) ?: DashboardUiState.Loading
             refreshTracker.setRefreshing("dashboard", true)
             try {
-                val result = syncRepository.getDashboardSummary(ZoneId.systemDefault().id)
+                val result = syncRepository.getDashboardSummary(ZoneId.systemDefault().id, manual)
                 currentCoroutineContext().ensureActive()
                 if (requestedGeneration != generation) return@launch
                 if (requestedSession != tokenStore.token) {

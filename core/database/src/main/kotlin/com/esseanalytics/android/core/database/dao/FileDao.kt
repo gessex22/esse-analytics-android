@@ -42,6 +42,17 @@ interface FileDao {
     // Link explícito primero (ver ImportUseCase.importFromRemoteLibrary) --
     // más confiable que fileName, que se puede repetir o venir con doble
     // extensión.
+    @Query("""
+        SELECT f.* FROM files f
+        WHERE f.remoteLibraryVideoId = :remoteId OR
+            (f.remoteLibraryVideoId IS NULL AND f.status != 'ELIMINADO_DISCO' AND EXISTS (
+                SELECT 1 FROM content_identity c WHERE c.userKey = :userKey AND c.contentId = :contentId
+                AND c.localKey = 'cfid:' || f.clientFileId
+            ))
+        ORDER BY f.remoteLibraryVideoId IS NULL, f.id
+    """)
+    suspend fun cloudCopies(remoteId: String, userKey: String?, contentId: String?): List<FileEntity>
+
     @Query("SELECT * FROM files WHERE remoteLibraryVideoId = :remoteId LIMIT 1")
     suspend fun findByRemoteLibraryVideoId(remoteId: String): FileEntity?
 

@@ -19,6 +19,14 @@ import java.io.IOException
 import kotlinx.coroutines.CancellationException
 
 class DashboardContractTest {
+    @Test fun `partial recent views never decode as the complete total`() {
+        val stats = Json.decodeFromString<com.esseanalytics.android.core.network.dto.DashboardRecentStatsDto>("""{
+            "views":null,"partialViews":1530,"videos":1,"publications":3,"measuredPublications":2,"spanDays":0
+        }""")
+        assertNull(stats.views)
+        assertEquals(1530L, stats.partialViews)
+    }
+
     @Test fun `unmatched confirmed publication preserves unavailable metrics flag`() {
         val video = Json.decodeFromString<com.esseanalytics.android.core.network.dto.DashboardVideoDto>("""{
             "platform":"youtube","platformId":"latest","platformUrl":"","title":"Latest unmatched",
@@ -74,7 +82,9 @@ class DashboardContractTest {
         val result = SyncRepository(api).getDashboardSummary("America/Chicago")
         assertEquals(0, result.data.pending?.total)
         assertFalse(result.compatibilityMode)
-        assertEquals(listOf("https://central.invalid/api/sync/dashboard-summary?timeZone=America%2FChicago"), requests)
+        assertEquals(listOf("https://central.invalid/api/sync/dashboard-summary?cached=1&timeZone=America%2FChicago"), requests)
+        SyncRepository(api).getDashboardSummary("America/Chicago", manual = true)
+        assertEquals("https://central.invalid/api/sync/dashboard-summary?refresh=1&timeZone=America%2FChicago", requests.last())
     }
 
     private fun fixtureApi(response: (Request) -> Pair<Int, String>): SyncApi {
@@ -168,7 +178,7 @@ class DashboardContractTest {
     @Test fun `network failures and cancellation propagate without requesting legacy data`() = runTest {
         for (failure in listOf(IOException("fixture offline"), CancellationException("fixture cancelled"))) {
             val api = object : FakeSyncApi() {
-                override suspend fun getDashboardSummary(timeZone: String): DashboardSummaryDto = throw failure
+                override suspend fun getDashboardSummary(cached: Int?, refresh: Int?, timeZone: String): DashboardSummaryDto = throw failure
             }
             try {
                 SyncRepository(api).getDashboardSummary("UTC")

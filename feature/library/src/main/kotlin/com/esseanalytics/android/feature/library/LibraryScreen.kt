@@ -117,6 +117,7 @@ private val FloatingNavClearance = 124.dp
 fun LibraryScreen(
     onImportClick: () -> Unit = {},
     onOpenUpload: (Long) -> Unit = {},
+    onOpenRemoteUpload: (RemoteLibraryVideoDto) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: LibraryViewModel = hiltViewModel(),
     username: String = "",
@@ -276,6 +277,10 @@ fun LibraryScreen(
             video = video,
             streamUrl = viewModel.streamUrl(video),
             onDismiss = { editingRemoteVideo = null },
+            onPublish = { current ->
+                editingRemoteVideo = null
+                onOpenRemoteUpload(current)
+            },
         )
     }
     editingLan?.let { item ->

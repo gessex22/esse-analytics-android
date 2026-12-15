@@ -10,6 +10,16 @@ data class DashboardSummaryDto(
     val week: DashboardWeekDto,
     val pending: DashboardPendingDto?,
     val latest: List<DashboardLatestDto>,
+    val recentStats: DashboardRecentStatsDto? = null,
+    val metricsUpdatedAt: String? = null,
+    val refreshErrors: List<String> = emptyList(),
+    val refreshThrottled: Boolean = false,
+)
+
+@Serializable
+data class DashboardRecentStatsDto(
+    val views: Long?, val videos: Int, val publications: Int, val measuredPublications: Int, val spanDays: Int,
+    val partialViews: Long? = null,
 )
 
 @Serializable

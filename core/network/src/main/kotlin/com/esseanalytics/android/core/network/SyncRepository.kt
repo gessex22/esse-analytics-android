@@ -37,9 +37,9 @@ class SyncRepository @Inject constructor(
     private val api: SyncApi,
 ) {
     // Session-bound DashboardViewModel owns the last good result. No cross-account cache.
-    suspend fun getDashboardSummary(timeZone: String): DashboardSummaryResult {
+    suspend fun getDashboardSummary(timeZone: String, manual: Boolean = false): DashboardSummaryResult {
         try {
-            return DashboardSummaryResult(api.getDashboardSummary(timeZone))
+            return DashboardSummaryResult(api.getDashboardSummary(if (manual) null else 1, if (manual) 1 else null, timeZone))
         } catch (error: HttpException) {
             // Older centrals have no summary route. Authentication, outages and
             // invalid responses must still fail normally, never become empty data.

@@ -40,6 +40,7 @@ class RemoteGallerySaverInstrumentedTest {
     )
 
     private fun api(stream: suspend (String) -> ResponseBody) = object : RemoteLibraryApi {
+        override suspend fun getVideo(id: String): RemoteLibraryUploadResponse = error("unused")
         override suspend fun listVideos(limit: Int, skip: Int): RemoteLibraryListResponse = error("unused")
         override suspend fun uploadThumbnail(id: String, thumbnail: MultipartBody.Part): RemoteLibraryUploadResponse = error("unused")
         override suspend fun streamVideo(id: String): ResponseBody = stream(id)

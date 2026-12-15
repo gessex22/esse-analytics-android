@@ -117,9 +117,9 @@ fun RemoteLibraryScreen(
                 video = detail,
                 streamUrl = viewModel.streamUrl(detail),
                 onDismiss = { detailVideo = null },
-                onPublish = {
+                onPublish = { updated ->
                     detailVideo = null
-                    selectedVideo = detail
+                    selectedVideo = updated
                 },
             )
         } else if (current != null) {
